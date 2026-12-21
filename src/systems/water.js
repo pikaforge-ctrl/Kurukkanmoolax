@@ -37,6 +37,10 @@ diffuseColor.a = mix(${fall ? '.55' : '.32'}, .96, smoothstep(0., ${fall ? '.6' 
 diffuseColor.a = max(diffuseColor.a, foam * .9);
 diffuseColor.a = max(diffuseColor.a, smoothstep(2.4, 3.6, spdF) * .94);   // fast water (falls, steep rapids) is solid whitewater
 diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.9, .96, .98), smoothstep(2.4, 3.6, spdF) * .8);
+// Break up the white sheet with moving streaks on the steep face.
+float plunge = (1.0 - smoothstep(36., 56., length(vWXZ + vec2(5000., 3000.)))) * smoothstep(2.4, 4., spdF);
+float ribbon = texture2D(uFoam, vWXZ * vec2(.095, .012) + vec2(0., uTime * .28)).r;
+diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(.16,.42,.46), vec3(.96,.99,1.), smoothstep(.25,.74,ribbon*.72+foamTex*.28)), plunge);
 diffuseColor.a *= smoothstep(0.0, 0.07, vDepth);`).replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
 totalEmissiveRadiance += vec3(.5, .62, .68) * foam * .24;`).replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
 {
@@ -61,7 +65,7 @@ export class WaterSystem {
 
   /** Lakes, backwaters, rivers and the town canal: a 10 m raster that may overlap the bank by one cell (terrain hides the overlap). */
   buildBodies() {
-    const {W} = this, STEP = 10, TILE = 400, riverNames = new Set(W.watercourses.map(w => w.name));
+    const {W} = this, TILE = 400, riverNames = new Set(W.watercourses.map(w => w.name));
     const flowAt = (x, z) => {
       let best = Infinity, fx = 0, fz = 0;
       for (const w of W.watercourses) for (let i = 0; i < w.points.length - 1; i++) {
@@ -76,6 +80,8 @@ export class WaterSystem {
       if (any) tiles.set(tx + ':' + tz, [tx, tz]);
     }
     for (const [tx, tz] of tiles.values()) {
+      // Resolve the 20 m Kurinji drop without increasing the world-wide mesh cost.
+      const STEP = tx === -5200 && tz === -3350 ? 2.5 : 10;
       const pos = [], flow = [], depth = [], idx = [], vid = new Map(), nx = TILE / STEP + 1, infoCache = new Float32Array(nx * nx).fill(NaN);
       const dist = (i, j) => { const k = j * nx + i; if (Number.isNaN(infoCache[k])) infoCache[k] = W.waterInfo(tx + i * STEP, tz + j * STEP).distance; return infoCache[k]; };
       const vert = (i, j) => {
@@ -84,12 +90,25 @@ export class WaterSystem {
         const onRiver = riverNames.has(wi.name); let fx = 0, fz = 0; if (onRiver) [fx, fz] = flowAt(x, z);
         if (level - th > 7.5) {   // falls / steep drop: the nominal level is far above the bed -> drape a shallow, fast, foamy cascade over the terrain instead of a floating sheet
           const gx = W.terrainHeight(x + 4, z) - W.terrainHeight(x - 4, z), gz = W.terrainHeight(x, z + 4) - W.terrainHeight(x, z - 4), gl = Math.hypot(gx, gz) || 1, sp = clamp(2.2 + gl / 8 * 5, 2.2, 6.5);
-          level = th + 1.1; d = .03 + .2 * clamp(-wi.distance / 14, 0, 1); fx = -gx / gl * sp; fz = -gz / gl * sp; cascades.push([x, th, z]);
+          level = th + 1.1; d = .03 + .2 * clamp(-wi.distance / 14, 0, 1); fx = -gx / gl * sp; fz = -gz / gl * sp; if (x % 10 === 0 && z % 10 === 0) cascades.push([x, th, z]);
+        }
+        // Match the rendered bed through the plunge, even where the river
+        // profile falls below a terrain triangle. Blend back before tile edges.
+        if (STEP < 10 && wi.name === 'Kurinji River') {
+          const radius = Math.hypot(x + 5000, z + 3000);
+          const t = clamp((90 - radius) / 35, 0, 1);
+          const blend = t * t * (3 - 2 * t);
+          const drop = clamp((36 - Math.abs(z + 3000)) / 14, 0, 1);
+          const inset = -wi.distance + .8 * Math.sin(x * .45 + z * .31);
+          level += blend * (th + 1.35 - level);
+          d += blend * ((.07 + .42 * drop) * clamp(inset / 5, 0, 1) - d);
+          fx *= 1 - blend * drop;
+          fz += blend * drop * (-5 - fz);
         }
         v = pos.length / 3; pos.push(x, level, z); depth.push(d); flow.push(onRiver ? fx : .06 * Math.cos(z * .003), onRiver ? fz : .04 * Math.sin(x * .004)); vid.set(k, v); return v;
       };
       for (let j = 0; j < nx - 1; j++) for (let i = 0; i < nx - 1; i++) {
-        const dd = Math.min(dist(i, j), dist(i + 1, j), dist(i, j + 1), dist(i + 1, j + 1)); if (dd > 9) continue;
+        const dd = Math.min(dist(i, j), dist(i + 1, j), dist(i, j + 1), dist(i + 1, j + 1)); if (dd > STEP * .9) continue;
         const a = vert(i, j), b = vert(i + 1, j), c = vert(i + 1, j + 1), d = vert(i, j + 1);
         if (depth[a] <= 0 && depth[b] <= 0 && depth[c] <= 0 && depth[d] <= 0 && dd > 3) continue;
         idx.push(a, d, b, b, d, c);
@@ -106,9 +125,12 @@ export class WaterSystem {
   /** Rocks flanking the falls, boulders in the plunge pool and animated spray where the water crashes down. */
   dressFalls(veg) {
     const rnd = mulberry32(2025), th = this.W.terrainHeight, c = this.cascades; if (!c.length) return;
-    for (const [x, , z] of c) { if (rnd() < .5) continue; veg.add('rockBig', x + (rnd() < .5 ? -1 : 1) * (28 + rnd() * 9), th(x, z) - .2, z + (rnd() - .5) * 8, {rot: rnd() * TAU, scale: 3 + rnd() * 5, variant: Math.floor(rnd() * 2)}); }
-    const base = c.reduce((a, p) => (p[1] < a[1] ? p : a), c[0]);
-    for (let i = 0; i < 22; i++) { const a = rnd() * TAU, r = 6 + rnd() * 30, x = base[0] + Math.cos(a) * r, z = base[2] - 12 + Math.sin(a) * r; veg.add('rockBig', x, th(x, z) - .3, z, {rot: rnd() * TAU, scale: 1 + rnd() * 3, variant: Math.floor(rnd() * 2)}); }
+    // Sample each bank on a fixed spacing, independent of water tessellation.
+    for (const side of [-1, 1]) for (let z = -3025; z <= -2975; z += 8) {
+      const x = -5000 + side * (29 + rnd() * 5);
+      veg.add('rockBig', x, th(x, z) - .2, z, {rot: rnd() * TAU, scale: 1.5 + rnd() * 2, variant: Math.floor(rnd() * 2)});
+    }
+    const base = [-5000, th(-5000, -3025), -3025];
     const cv = document.createElement('canvas'); cv.width = cv.height = 64; const g = cv.getContext('2d'), grd = g.createRadialGradient(32, 32, 2, 32, 32, 30); grd.addColorStop(0, 'rgba(255,255,255,.9)'); grd.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = grd; g.fillRect(0, 0, 64, 64);
     const tex = new THREE.CanvasTexture(cv); this.spray = [];
     for (let i = 0; i < 26; i++) { const sp = new THREE.Sprite(new THREE.SpriteMaterial({map: tex, transparent: true, depthWrite: false, opacity: .4})); sp.userData = {i, x: base[0] + (rnd() - .5) * 46, z: base[2] - 4 + (rnd() - .5) * 20, y: base[1] + 2}; this.root.add(sp); this.spray.push(sp); }
