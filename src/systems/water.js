@@ -93,6 +93,11 @@ export class WaterSystem {
         if (Math.abs(x + 5000) <= 23 && z >= -3025 && z <= -2975) {
           level = th + 1.4; d = .22; fx = 0; fz = -5;
         }
+        // Fade the outer cells to the river contour instead of drawing square foam edges.
+        if (STEP < 10) {
+          const inset = -wi.distance + .65 * Math.sin(x * .45 + z * .31);
+          d = Math.min(d, .07 * clamp(inset / 4, 0, 1));
+        }
         v = pos.length / 3; pos.push(x, level, z); depth.push(d); flow.push(onRiver ? fx : .06 * Math.cos(z * .003), onRiver ? fz : .04 * Math.sin(x * .004)); vid.set(k, v); return v;
       };
       for (let j = 0; j < nx - 1; j++) for (let i = 0; i < nx - 1; i++) {
