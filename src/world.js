@@ -151,14 +151,15 @@ export function createWorld(scene,{assets,renderer}={}){
   const railway=createRailway({createPerson,scene,surfaceHeight,waterLevelAt,isWater,collision,field});
   const veg=new Vegetation(scene,assets);
   const parking=createParking({railway,roads,scene,createVehicle,nearestRoad,terrainHeight,isWater,collision});
+  // Reserve the vehicle display yard before generating trees and ground cover.
+  const yard=(()=>{const hw=46,hd=15;for(let r=0;r<=700;r+=18)for(let a=0;a<(r?16:1);a++){const ang=a/16*Math.PI*2+r*.3,cx=130+Math.cos(ang)*r,cz=-40+Math.sin(ang)*r*.8;if(town.validFootprint(cx,cz,hw,hd,0,{roadMargin:2.5,slope:2.2,margin:.5}))return {cx,cz,hw,hd};}return null;})();
   const railClear=railway.excludesVegetation;
   railway.excludesVegetation=(x,z)=>reserved(x,z)||railClear(x,z)||parking.clear(x,z)||!!parking.area(x,z,6);
-  const vegStats=populateVegetation({exclude:railway.excludesVegetation,veg,town,roads:roadVis,roadside,collision,field:{clearance:(x,z)=>railway.excludesVegetation(x,z)?-100:field.clearance(x,z)},W});lap('vegPlace');
+  const vegStats=populateVegetation({yard,exclude:railway.excludesVegetation,veg,town,roads:roadVis,roadside,collision,field:{clearance:(x,z)=>railway.excludesVegetation(x,z)?-100:field.clearance(x,z)},W});lap('vegPlace');
   const waterSys=new WaterSystem(scene,assets,W);waterSys.buildBodies();lap('water');
   waterSys.dressFalls(veg);const streamStats=waterSys.buildStreams({field,veg});veg.build();lap('vegetation');
 
   /* ---- parked vehicles: a paved yard with every vehicle type, the stand's taxis and buses, and the player's car ---- */
-  const yard=(()=>{const hw=46,hd=15;for(let r=0;r<=700;r+=18)for(let a=0;a<(r?16:1);a++){const ang=a/16*Math.PI*2+r*.3,cx=130+Math.cos(ang)*r,cz=-40+Math.sin(ang)*r*.8;if(town.validFootprint(cx,cz,hw,hd,0,{roadMargin:2.5,slope:2.2,margin:.5}))return {cx,cz,hw,hd};}return null;})();
   if(yard){const Wr=B.world('atlas'),st=6,nx=Math.round(yard.hw*2/st),nz=Math.round(yard.hd*2/st);
     for(let j=0;j<nz;j++)for(let i=0;i<nx;i++){const x0=yard.cx-yard.hw+i*st,z0=yard.cz-yard.hd+j*st,y=(a,b)=>terrainHeight(a,b)+.1;Wr.use('atlas').quad([x0,y(x0,z0+st),z0+st],[x0+st,y(x0+st,z0+st),z0+st],[x0+st,y(x0+st,z0),z0],[x0,y(x0,z0),z0],K.r('concrete'),[.55,.57,.6]);}
     collision.add({x:yard.cx,z:yard.cz-yard.hd-.4,w:yard.hw*2,d:.5,baseY:terrainHeight(yard.cx,yard.cz),height:1.2,kind:'wall'});}

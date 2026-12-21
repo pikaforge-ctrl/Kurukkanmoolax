@@ -6,19 +6,31 @@ const pickW = (r, table) => { let t = r() * table.reduce((s, e) => s + e[1], 0);
 const TREE_R = {coconut: .3, mango: .6, jackfruit: .5, flameTree: .6, banyan: 1.4, rubber: .22, wildA: .6, wildB: .4, wildC: .5, pine: .35, areca: .15};
 const TALL = {coconut: 12, mango: 9, jackfruit: 9, flameTree: 9, banyan: 14, rubber: 10, wildA: 14, wildB: 14, wildC: 11, pine: 15, areca: 11};
 
+// Include a six-metre verge for foliage extending past the trunk.
+export function insideVehicleYard(yard, x, z) {
+  return !!yard && Math.abs(x - yard.cx) <= yard.hw + 6 && Math.abs(z - yard.cz) <= yard.hd + 6;
+}
+
 /** Populates gardens, street trees, urban infill, shorelines, forests (by elevation band), rubber plantations, rocks, island/median planting. */
 export function populateVegetation(ctx) {
   const {veg, town, roads, roadside, collision, field, W} = ctx;
+  // Evaluate the random transform before rejecting a candidate so the
+  // seeded placements outside the yard keep their original positions.
+  function place(name, x, y, z, options) {
+    if (insideVehicleYard(ctx.yard, x, z)) return false;
+    veg.add(name, x, y, z, options);
+    return true;
+  }
   const R = mulberry32(31415), th = W.terrainHeight, stats = {};
   const bump = k => { stats[k] = (stats[k] || 0) + 1; };
   const slopeAt = (x, z) => { const h = th(x, z); return Math.max(Math.abs(th(x + 6, z) - h), Math.abs(th(x, z + 6) - h)) / 6; };
   const free = (x, z, r, minClear = 1.5) => field.clearance(x, z) > minClear && !collision.circleHits(x, z, r, -Infinity, Infinity, ['wall']);
   const addTree = (name, x, z, {scale = R.range(.85, 1.25), variant = R.int(0, 3), tint = null, collide = true} = {}) => {
     if(ctx.exclude?.(x,z)||field.clearance(x,z)<2.5)return;
-    const y = th(x, z) - .1; veg.add(name, x, y, z, {rot: R() * TAU, scale, sy: scale * R.range(.92, 1.1), variant, tint}); bump(name);
+    const y = th(x, z) - .1; if (!place(name, x, y, z, {rot: R() * TAU, scale, sy: scale * R.range(.92, 1.1), variant, tint})) return; bump(name);
     if (collide && TREE_R[name] >= .3 && field.clearance(x, z) < 9) collision.add({x, z, w: TREE_R[name] * 2 * scale, d: TREE_R[name] * 2 * scale, baseY: y, height: (TALL[name] || 8) * scale, kind: 'tree'});
   };
-  const small = (name, x, z, {scale = R.range(.8, 1.3), variant = R.int(0, 3)} = {}) => { if(ctx.exclude?.(x,z)||field.clearance(x,z)<2.5)return; veg.add(name, x, th(x, z) - .05, z, {rot: R() * TAU, scale, sy: scale * R.range(.85, 1.2), variant}); bump(name); };
+  const small = (name, x, z, {scale = R.range(.8, 1.3), variant = R.int(0, 3)} = {}) => { if(ctx.exclude?.(x,z)||field.clearance(x,z)<2.5)return; if (!place(name, x, th(x, z) - .05, z, {rot: R() * TAU, scale, sy: scale * R.range(.85, 1.2), variant})) return; bump(name); };
   const tint = () => { const t = R.range(.85, 1.1); return [t, t * R.range(.95, 1.05), t * R.range(.9, 1.05)]; };
 
   /* ---- A. compound gardens ---- */
@@ -74,7 +86,7 @@ export function populateVegetation(ctx) {
   }
 
   /* ---- D. water edges: reeds, palms, rocks ---- */
-  const rockAt = (x, z, big) => { if(ctx.exclude?.(x,z)||field.clearance(x,z)<2.5)return; veg.add(big ? 'rockBig' : 'rock', x, th(x, z) - .15, z, {rot: R() * TAU, scale: big ? R.range(1.6, 3.2) : R.range(.5, 1.4), sy: R.range(.7, 1.2), variant: R.int(0, 2)}); bump('rock'); };
+  const rockAt = (x, z, big) => { if(ctx.exclude?.(x,z)||field.clearance(x,z)<2.5)return; if (!place(big ? 'rockBig' : 'rock', x, th(x, z) - .15, z, {rot: R() * TAU, scale: big ? R.range(1.6, 3.2) : R.range(.5, 1.4), sy: R.range(.7, 1.2), variant: R.int(0, 2)})) return; bump('rock'); };
   const bankPlant = (x, z, d) => {
     if (field.clearance(x, z) < 2.5 || collision.circleHits(x, z, 1.5, -Infinity, Infinity, ['wall'])) return;
     if (d < 5) { if (R() < .55) small('reed', x, z, {scale: R.range(.8, 1.5)}); else if (R() < .5) rockAt(x, z, false); }
