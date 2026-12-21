@@ -4,7 +4,7 @@ import {buildTownHeadless} from './support/build-town.mjs';
 import {createTraffic, yawFor} from '../src/systems/traffic.js';
 
 // A stand-in vehicle: just enough surface for the AI (position, yaw, size, wheels).
-const fakeVehicle = kind => ({mesh: {position: {x: 0, y: 0, z: 0, set(x, y, z) { this.x = x; this.y = y; this.z = z; }}, rotation: {y: 0}, visible: false}, wheels: [{rotation: {x: 0}}], length: kind === 'bus' ? 11 : kind === 'bike' ? 2 : 4, spec: {width: kind === 'bus' ? 2.5 : kind === 'bike' ? .7 : 1.8}, kind});
+const fakeVehicle = kind => ({mesh: {position: {x: 0, y: 0, z: 0, set(x, y, z) { this.x = x; this.y = y; this.z = z; }}, rotation: {y: 0}, visible: false}, wheels: [{rotation: {x: 0}}], length: specs.get(kind).length, spec: specs.get(kind), kind});
 
 function simulate(world, {seconds = 240, dt = .05, player = {x: 120, z: 40}} = {}) {
   const {L, graph, field, collision} = world, hub = graph.nodes.find(n => Math.hypot(n.x, n.z) < 2);
@@ -17,7 +17,8 @@ function simulate(world, {seconds = 240, dt = .05, player = {x: 120, z: 40}} = {
       if (prev && st.speed > 1.5) {
         const dx = p.x - prev.x, dz = p.z - prev.z, l = Math.hypot(dx, dz);
         if (l > .3 && l < 6) { samples.n++; if (field.clearance(p.x, p.z) < .6) samples.onRoad++; const fx = -Math.sin(v.mesh.rotation.y), fz = -Math.cos(v.mesh.rotation.y); if ((dx * fx + dz * fz) / l > .75) samples.headingOk++; }
-        if (collision.circleHits(p.x, p.z, .5, -Infinity, Infinity, ['wall', 'prop', 'tree', 'pole']) || collision.pointInside(p.x, p.z, null, ['building'])) samples.inSolid++;
+        if (collision.circleHits(p.x, p.z, Math.min(.5, v.spec.width / 2), p.y, p.y + 1.5) ||
+            collision.overlapsBox(p.x, p.z, v.spec.width, v.length, v.mesh.rotation.y)) samples.inSolid++;
         if (st.mode === 'edge' && st.blend >= 1 && st.e.width >= 6.4) {   // left-hand traffic: the vehicle sits on the LEFT of the centre line for its direction of travel
           const e = st.e, k = Math.max(0, Math.min(e.pts.length - 2, e.cum.findIndex(c => c >= st.s) - 1)), a = e.pts[k], b = e.pts[k + 1], tx = b[0] - a[0], tz = b[1] - a[1], ll = Math.hypot(tx, tz) || 1;
           const off = ((p.x - a[0]) * -tz + (p.z - a[1]) * tx) / ll, fwdLeft = st.dir > 0 ? -off : off; samples.leftN++; if (fwdLeft > .2) samples.leftOk++;
@@ -50,6 +51,8 @@ import {createRider} from '../src/systems/riders.js';
 import {readFileSync} from 'node:fs';
 // entities.js needs a canvas (materials), so read the vehicle spec table from its source text instead of importing it
 const vehicleTypes = [...readFileSync(new URL('../src/entities.js', import.meta.url), 'utf8').matchAll(/\{id:'(\w+)',name:'[^']*',color:'#\w+',length:([\d.]+),width:([\d.]+)/g)].map(m => ({id: m[1], length: +m[2], width: +m[3]}));
+import {ksrtcSpec} from '../src/systems/imported-vehicles.js';
+const specs = new Map([...vehicleTypes, ksrtcSpec].map(v => [v.id, v]));
 test('riders: every vehicle type gets a seated driver mesh inside its own footprint', () => {
   for (const spec of vehicleTypes) {
     assert.ok(vehicleTypes.length >= 20, 'parsed vehicle specs: ' + vehicleTypes.length); const rider = createRider(spec.id, {length: spec.length, width: spec.width}, () => .4); assert.ok(rider.geometry.attributes.position.count > 40, spec.id);

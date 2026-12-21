@@ -19,6 +19,7 @@ export function buildTownHeadless() {
   const lights = new LightRegistry(); K.lights = lights; const bLights = installBuildingLights({bk, K, B, L: lights, collision});
   const graph = buildRoadGraph(L.roadChains), hub = graph.nodes.find(n => Math.hypot(n.x, n.z) < 2);
   const field = new RoadField(L.roads, {minX: -6150, maxX: 6150, minZ: -4300, maxZ: 4300});
+  field.hub = hub;
   const roadVis = buildRoads({B, K, graph, hub, field});
   const roadside = buildRoadside({B, K, graph, roads: roadVis, buildings: bk, collision, M: {}, field, lights});
   const W = {terrainHeight: L.terrainHeight, isWater: L.isWater, waterInfo: L.waterInfo, nearestRoad: L.nearestRoad, PLAYER_SPAWN: L.PLAYER_SPAWN, townKeepClear: L.townKeepClear, forestZone: L.forestZone, lakes: L.lakes, watercourses: L.watercourses};

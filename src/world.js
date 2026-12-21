@@ -18,6 +18,7 @@ import {buildRoadGraph} from './systems/road-graph.js';
 import {RoadField} from './systems/road-field.js';
 import {buildRoads} from './systems/roads-core.js';
 import {buildRoadside} from './systems/roadside.js';
+import {alignLandmarks} from "./systems/arrival.js";
 import {buildTown} from './systems/town.js';
 import {populateVegetation} from './systems/veg-place.js';
 import {WaterSystem} from './systems/water.js';
@@ -54,7 +55,7 @@ export function createWorld(scene,{assets,renderer}={}){
   const roadVis=buildRoads({B,K,graph,hub,field});lap('roads');
   buildCity(K,collision);
   const roadside=buildRoadside({B,K,graph,roads:roadVis,buildings:bk,collision,M,field,lights});lap('roadside');
-  const town=buildTown({B,K,bk,graph,roads:roadVis,roadside,collision,field,assets,W,lights});bLights.afterTown(town);K.lights=null;lap('town');
+  const town=buildTown({B,K,bk,graph,roads:roadVis,roadside,collision,field,assets,W,lights});alignLandmarks(landmarks, town.landmarkRecs);bLights.afterTown(town);K.lights=null;lap('town');
   const {PLAN,placeNear}=town;
 
   /* ---- legacy landmarks kept as they were ---- */
@@ -162,7 +163,7 @@ export function createWorld(scene,{assets,renderer}={}){
   /* ---- parked vehicles: a paved yard with every vehicle type, the stand's taxis and buses, and the player's car ---- */
   if(yard){const Wr=B.world('atlas'),st=6,nx=Math.round(yard.hw*2/st),nz=Math.round(yard.hd*2/st);
     for(let j=0;j<nz;j++)for(let i=0;i<nx;i++){const x0=yard.cx-yard.hw+i*st,z0=yard.cz-yard.hd+j*st,y=(a,b)=>terrainHeight(a,b)+.1;Wr.use('atlas').quad([x0,y(x0,z0+st),z0+st],[x0+st,y(x0+st,z0+st),z0+st],[x0+st,y(x0+st,z0),z0],[x0,y(x0,z0),z0],K.r('concrete'),[.55,.57,.6]);}
-    collision.add({x:yard.cx,z:yard.cz-yard.hd-.4,w:yard.hw*2,d:.5,baseY:terrainHeight(yard.cx,yard.cz),height:1.2,kind:'wall'});}
+  }
   if(yard)vehicleTypes.forEach((spec,i)=>{const v=createVehicle(spec.id),vx=yard.cx-yard.hw+4+(i%13)*6.6,vz=yard.cz+(i<13?-6.5:6.5);v.mesh.position.set(vx,surfaceHeight(vx,vz),vz);v.mesh.rotation.y=i<13?0:Math.PI;scene.add(v.mesh);parked.push(v);});   // never on a road: the yard footprint was validated against the road field
   for(const sp of town.parkedSpots){if(parking.area(sp.x,sp.z,3)||field.clearance(sp.x,sp.z)<.8)continue;const v=createVehicle(sp.kind);v.mesh.position.set(sp.x,surfaceHeight(sp.x,sp.z),sp.z);v.mesh.rotation.y=sp.yaw+Math.PI;scene.add(v.mesh);parked.push(v);}
   // the player's starting car waits on the verge next to the spawn point (never on the carriageway), parallel to the road and facing the lane's direction of travel
@@ -232,6 +233,6 @@ export function createWorld(scene,{assets,renderer}={}){
   }
   Object.assign(counts,{buildings:town.placed.length,teaShops:town.teaShops.length,colliders:collision.all.length,vegetation:veg.count,kitTriangles:Math.round(kitMeshes.reduce((s,m)=>s+m.geometry.index.count/3,0)),kitMeshes:kitMeshes.length,streams:streamStats.streams,waterTriangles:waterSys.stats.water,timing,townStats:town.stats,vegStats});
   lap('done');
-  return {...landscape,update,mapCanvas,counts,railway,parking,bridges:roadVis.bridgeDecks.length,colliders,structures,staticMeshes,roadMaterials,lamps,parked,traffic:trafficSys.vehicles,createRider,npcs,boats,markers,roads,landmarks,
+  return {...landscape,kitMeshes,update,mapCanvas,counts,railway,parking,bridges:roadVis.bridgeDecks.length,colliders,structures,staticMeshes,roadMaterials,lamps,parked,traffic:trafficSys.vehicles,createRider,npcs,boats,markers,roads,landmarks,
     jobSites:town.jobSites,teaShops:town.teaShops,collision,field,yard,spawnSpot,trafficSys,npcLife,interiors,fauna,atmosphere,waterSys,veg,town,setNight,lights,lightField};
 }

@@ -48,7 +48,29 @@ export function createTraffic({scene, graph, hub, createVehicle, surfaceHeight, 
   const reserve = (n, v, edgeId, t) => { let m = nodeRes.get(n); if (!m) nodeRes.set(n, m = new Map()); if (!m.has(v)) m.set(v, {edge: edgeId, t}); };
   const release = (n, v) => { const m = nodeRes.get(n); if (m) m.delete(v); };
   const prio = e => e.width + (e.type === 'highway' ? 4 : 0);
-  const place = (v, x, z, fx, fz) => { const st = v.ai; v.mesh.position.set(x, surfaceHeight(x, z), z); st.fx = fx; st.fz = fz; st.yaw += wrap(yawFor(fx, fz) - st.yaw) * Math.min(1, st.turn); v.mesh.rotation.y = st.yaw; };
+  // Check the actual body, including the front and rear overhang when turning.
+  function place(v, x, z, fx, fz) {
+    const st = v.ai;
+    const yaw = st.yaw + wrap(yawFor(fx, fz) - st.yaw) * Math.min(1, st.turn);
+    const blocked = (px, pz, angle) => collision?.overlapsBox?.(px, pz, v.spec.width, v.length, angle, .05);
+    if (blocked(x, z, yaw)) {
+      if (st.mode !== 'edge') return false;
+      const q = lanePos(st, {});
+      const heading = yawFor(q.fx, q.fz);
+      let clear = false;
+      for (let shift = 0; shift <= st.lane; shift += .25) {
+        const px = q.px - q.fz * shift, pz = q.pz + q.fx * shift;
+        if (blocked(px, pz, heading)) continue;
+        x = px; z = pz; fx = q.fx; fz = q.fz; st.yaw = heading;
+        clear = true;
+        break;
+      }
+      if (!clear) return false;
+    } else st.yaw = yaw;
+    v.mesh.position.set(x, surfaceHeight(x, z), z);
+    st.fx = fx; st.fz = fz; v.mesh.rotation.y = st.yaw;
+    return true;
+  }
   const enterEdge = (v, e, dir, s0, fromPos = null, via = null) => {
     const st = v.ai; st.via = via; st.mode = 'edge'; st.e = e; st.dir = dir; st.s = s0; st.lane = lanes(e) * (['bike', 'scooter', 'moped'].includes(v.kind) ? 1.18 : 1);
     st.vmax = (SPEED[e.type] || 8) * st.personality; st.from = fromPos; st.blend = fromPos ? 0 : 1; st.wait = 0;
@@ -61,10 +83,11 @@ export function createTraffic({scene, graph, hub, createVehicle, surfaceHeight, 
       const e = drivable[(rnd() * drivable.length) | 0]; if (rnd() * 14 > e.width) continue;
       const s = rnd() * e.len, p = edgePoint(e, s, {}), d = Math.hypot(p.x - camPos.x, p.z - camPos.z); if (d < 110 || d > qualityRange) continue;
       const a = armOf.get(e.id); if (a && (a.hubEnd ? s > e.len - a.sMin - 6 : s < a.sMin + 6)) continue;
-      const dir = rnd() < .5 ? 1 : -1; st.active = true; st.idle = 0; st.stuck = 0; st.speed = 0; enterEdge(v, e, dir, s); const q = lanePos(st, {});
+      const dir = rnd() < .5 ? 1 : -1; st.active = true; st.blockedTime = 0; st.idle = 0; st.stuck = 0; st.speed = 0; enterEdge(v, e, dir, s); const q = lanePos(st, {});
       let clash = false; for (const o of pool) if (o !== v && o.ai.active && Math.hypot(o.mesh.position.x - q.px, o.mesh.position.z - q.pz) < 13) { clash = true; break; }
       if (clash) { st.active = false; continue; }
-      st.yaw = yawFor(q.fx, q.fz); st.speed = st.vmax * .6; v.mesh.visible = true; st.turn = 1; place(v, q.px, q.pz, q.fx, q.fz); return true;
+      st.yaw = yawFor(q.fx, q.fz); st.speed = st.vmax * .6; v.mesh.visible = true; st.turn = 1; if (place(v, q.px, q.pz, q.fx, q.fz)) return true;
+      st.active = false; v.mesh.visible = false;
     }
     return false;
   }
@@ -90,7 +113,7 @@ export function createTraffic({scene, graph, hub, createVehicle, surfaceHeight, 
   function update(dt, player, obstacles, opts = {}) {
     const quality = opts.quality || 'medium', target = quality === 'low' ? 23 : quality === 'high' ? 60 : 40, range = quality === 'low' ? 360 : quality === 'high' ? 640 : 500, rainK = opts.rain ? .72 : 1, nightK = opts.night ? .88 : 1;
     spawnTimer -= dt; let active = 0; for (const v of pool) if (v.ai.active) active++;
-    if (spawnTimer <= 0) { spawnTimer = .35; for (const v of pool) { if (!v.ai.active) { if (active < target && spawn(v, player, range)) active++; } else if (Math.hypot(v.mesh.position.x - player.x, v.mesh.position.z - player.z) > range + 140 || v.ai.stuck > 22) { despawn(v); active--; } } }
+    if (spawnTimer <= 0) { spawnTimer = .35; for (const v of pool) { if (!v.ai.active) { if (active < target && spawn(v, player, range)) active++; } else if (Math.hypot(v.mesh.position.x - player.x, v.mesh.position.z - player.z) > range + 140 || v.ai.stuck > 22 || v.ai.blockedTime > 8) { despawn(v); active--; } } }
     const act = pool.filter(v => v.ai.active), tmp = {};
     for (const v of act) {
       const st = v.ai, e = st.e, pos = v.mesh.position;
@@ -137,7 +160,14 @@ export function createTraffic({scene, graph, hub, createVehicle, surfaceHeight, 
           else { const k = st.blend * st.blend * (3 - 2 * st.blend); px = st.from[0] + (px - st.from[0]) * k; pz = st.from[1] + (pz - st.from[1]) * k; }
         }
         if (st.blend < 1 && collision && collision.circleHits(px, pz, .85)) { st.blend = 1; px = lp2.px; pz = lp2.pz; }
-        const hx = px - pos.x, hz = pz - pos.z, hl = Math.hypot(hx, hz); st.turn = Math.min(1, dt * 7); if (hl > .02) place(v, px, pz, hx / hl, hz / hl); else place(v, px, pz, lp2.fx, lp2.fz);
+        const hx = px - pos.x, hz = pz - pos.z, hl = Math.hypot(hx, hz); st.turn = Math.min(1, dt * 7);
+        const moved = hl > .02 ? place(v, px, pz, hx / hl, hz / hl) : place(v, px, pz, lp2.fx, lp2.fz);
+        if (!moved) {
+          // Don't advance the path through an obstruction while the mesh waits.
+          st.s = clamp(st.s - st.dir * ds, 0, st.e.len);
+          st.speed = 0;
+          st.blockedTime = (st.blockedTime || 0) + dt;
+        } else st.blockedTime = 0;
       } else {   // roundabout: one way, island on the right-hand side
         const R = st.ringLane || RING_R; want = Math.min(want, 6.2);
         let gap = 1e9; for (const o of act) { if (o === v || o.ai.mode !== 'ring') continue; const da = angDiff(st.ringA, o.ai.ringA); if (da > 0 && da < .7) gap = Math.min(gap, da * R - 5); }
@@ -147,7 +177,7 @@ export function createTraffic({scene, graph, hub, createVehicle, surfaceHeight, 
         if (st.speed < .2 && want < .3) st.stuck += dt; else st.stuck = Math.max(0, st.stuck - dt * 2);
         let px = hub.x + Math.cos(st.ringA) * R, pz = hub.z + Math.sin(st.ringA) * R;
         if (st.blend < 1 && st.from) { const k = st.blend * st.blend * (3 - 2 * st.blend); px = st.from[0] + (px - st.from[0]) * k; pz = st.from[1] + (pz - st.from[1]) * k; }
-        const hx = px - pos.x, hz = pz - pos.z, hl = Math.hypot(hx, hz); st.turn = Math.min(1, dt * 7); if (hl > .02) place(v, px, pz, hx / hl, hz / hl);
+        const hx = px - pos.x, hz = pz - pos.z, hl = Math.hypot(hx, hz); st.turn = Math.min(1, dt * 7); if (hl > .02 && !place(v, px, pz, hx / hl, hz / hl)) { st.ringA -= ds / R; st.speed = 0; }
         const ex = st.exitArm;
         if (ex && angDiff(st.ringA, ex.angle) < Math.max(.03, ds / R * 1.5)) { release(hubId, v); const dir = ex.hubEnd === 0 ? 1 : -1; enterEdge(v, ex.e, dir, dir > 0 ? ex.sMin + .5 : ex.e.len - ex.sMin - .5, [pos.x, pos.z]); st.exitArm = null; }
       }

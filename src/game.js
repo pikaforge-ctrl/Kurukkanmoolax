@@ -532,7 +532,16 @@ let bikeX=SAFE_SPAWN.x+2.6, bikeZ=SAFE_SPAWN.z+1.2;
 for(const candidate of [[SAFE_SPAWN.x+2.6,SAFE_SPAWN.z+1.2],[SAFE_SPAWN.x-2.6,SAFE_SPAWN.z+1.2],[SAFE_SPAWN.x+2.6,SAFE_SPAWN.z-1.2],[SAFE_SPAWN.x-2.6,SAFE_SPAWN.z-1.2]]){
   if(!blocked(candidate[0],candidate[1],.55)&&world.field.clearance(candidate[0],candidate[1])>.9){bikeX=candidate[0];bikeZ=candidate[1];break;}
 }
-spawnBike.mesh.position.set(bikeX,terrainHeight(bikeX,bikeZ),bikeZ);
+// A raised sidewalk can sit above the terrain. Probe both wheel contacts.
+const bikeBase = terrainHeight(bikeX, bikeZ);
+const bikeRay = new THREE.Raycaster(new THREE.Vector3(), new THREE.Vector3(0,-1,0), 0, 1.2);
+let bikeFloor = bikeBase;
+for (const dz of [-.6, .6]) {
+  bikeRay.ray.origin.set(bikeX, bikeBase + 1, bikeZ + dz);
+  const hit = bikeRay.intersectObjects(world.kitMeshes, false)[0];
+  if (hit) bikeFloor = Math.max(bikeFloor, hit.point.y);
+}
+spawnBike.mesh.position.set(bikeX,bikeFloor+.015,bikeZ);
 spawnBike.mesh.rotation.y=0;
 scene.add(spawnBike.mesh);
 world.parked.unshift(spawnBike);
